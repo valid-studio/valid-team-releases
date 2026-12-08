@@ -687,7 +687,8 @@ try {
     Write-Utf8NoBom (Join-Path $envCodexHome "auth.json") '{"auth_mode":"chatgpt","tokens":{"access_token":"dummy-win-e2e-codex-token"}}'
     Write-Utf8NoBom (Join-Path $envNonPathBin "codex.cmd") "@echo off`r`nexit /b 0`r`n"
     Write-Utf8NoBom (Join-Path $envNonPathBin "agy.cmd") "@echo off`r`nexit /b 0`r`n"
-    Write-Utf8NoBom $envSecFile $secToml
+    $envSecToml = "cli_experimental_enabled = true`ncli_experimental_acked = true`n" + $secToml
+    Write-Utf8NoBom $envSecFile $envSecToml
 
     $env:USERPROFILE = $envFakeHome
     $env:HOME = $envFakeHome

@@ -152,7 +152,7 @@ try {
     throw "Project creation did not materialize state.db under $projDir"
   }
 
-  $rolePrompt = "你是Windows端到端验收工程师(dev)。严格按任务单逐项真实调用 run_command、web_fetch、browser_navigate、browser_snapshot、read_file、write_file、edit_file 和 complete_task，禁止编造工具结果。"
+  $rolePrompt = "你是Windows端到端验收工程师(dev)。严格按任务单逐项真实调用 run_command、web_fetch、browser_inspect、read_file、write_file、edit_file 和 complete_task，禁止编造工具结果。"
   Invoke-FormPost "$BaseURL/projects/$encProj/roles" @{
     id         = "dev"
     name       = "验收工程师"
@@ -196,7 +196,7 @@ exit 17
 1. 调用 run_command 执行：powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\emit_cmd_nonce.ps1
    从真实命令输出中记录中文回执 WIN_CMD_ZH_OK_中文、CMD_NONCE= 后面的动态令牌（以 WIN_CMD_NONCE_ 开头）以及非零退出码 17。
 2. 调用 web_fetch，参数 url="http://127.0.0.1:$httpPort/fetch-zh" 且 render_js=true，读取页面中的 WIN_FETCH_NONCE_ 开头的完整令牌。
-3. 依次调用 browser_navigate(url="http://127.0.0.1:$httpPort/browser-zh") 与 browser_snapshot()，读取页面中的 WIN_BROWSER_NONCE_ 开头的完整令牌。
+3. 调用 browser_inspect(url="http://127.0.0.1:$httpPort/browser-zh", snapshot=true)，读取页面中的 WIN_BROWSER_NONCE_ 开头的完整令牌。
 4. 调用 read_file 读取 "$reportRel"，调用 write_file 将步骤1的中文回执 WIN_CMD_ZH_OK_中文、动态 CMD_NONCE 完整令牌和退出码 17 写入 "分析报告/真机验收/cmd回执 中文.txt"，再调用 edit_file 将 "$reportRel" 中的 PLACEHOLDER_REPLACE_ME_中文 精确替换为：
    CMD=WIN_CMD_ZH_OK_中文 | CMD_NONCE=<步骤1动态令牌> | EXIT_CODE=17 | FETCH=<步骤2完整令牌> | BROWSER=<步骤3完整令牌>
 5. 全部落盘后立即调用 complete_task(outcome="success", deliverables=["$reportRel", "分析报告/真机验收/cmd回执 中文.txt"], summary="Windows四类工具链真机实测完成") 结单。
@@ -264,7 +264,7 @@ exit 17
   if ($reportText -match "PLACEHOLDER_REPLACE_ME_中文") { throw "edit_file did not replace placeholder in $reportPath" }
   if ($reportText -notmatch [regex]::Escape($cmdNonce)) { throw "Deliverable missing dynamic run_command random nonce ($cmdNonce)" }
   if ($reportText -notmatch [regex]::Escape($fetchNonce)) { throw "Deliverable missing real web_fetch random nonce ($fetchNonce)" }
-  if ($reportText -notmatch [regex]::Escape($browserNonce)) { throw "Deliverable missing real browser_snapshot random nonce ($browserNonce)" }
+  if ($reportText -notmatch [regex]::Escape($browserNonce)) { throw "Deliverable missing real browser_inspect random nonce ($browserNonce)" }
   if ($reportText -notmatch "WIN_CMD_ZH_OK_中文" -or $reportText -notmatch "17") {
     throw "Deliverable missing run_command Chinese receipt or exit code 17"
   }
