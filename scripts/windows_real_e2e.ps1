@@ -653,7 +653,20 @@ try {
     }
     if (-not $setupOK) {
       $safeHdr = if (Test-Path -LiteralPath $setupHdr) { (Get-Content -LiteralPath $setupHdr -Raw).Replace($env:VTEAM_TEST_API_KEY, "[REDACTED]") } else { "<no headers>" }
-      throw "POST /setup failed after 4 attempts ($apiName/$apiModel): $safeHdr"
+      $safeBody = "<no body>"
+      if (Test-Path -LiteralPath $setupResp) {
+        $rawBody = Get-Content -LiteralPath $setupResp -Raw
+        if (-not [string]::IsNullOrWhiteSpace($rawBody)) {
+          $cleanBody = $rawBody.Replace($env:VTEAM_TEST_API_KEY, "[REDACTED]")
+          $cleanBody = [regex]::Replace($cleanBody, '(?i)(bearer\s+|api[_-]?key["''\s:=]+|authorization["''\s:=]+|token["''\s:=]+)[A-Za-z0-9._\-/+]{6,}', '$1[REDACTED]')
+          $cleanBody = [regex]::Replace($cleanBody, '\b(sk-[A-Za-z0-9_\-]{8,}|eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}(?:\.[A-Za-z0-9_\-]+)?)\b', '[REDACTED]')
+          $cleanBody = [regex]::Replace($cleanBody, '<[^>]+>', ' ')
+          $cleanBody = [regex]::Replace($cleanBody, '\s+', ' ').Trim()
+          if ($cleanBody.Length -gt 240) { $cleanBody = $cleanBody.Substring(0, 240) + '...' }
+          if ($cleanBody) { $safeBody = $cleanBody }
+        }
+      }
+      throw "POST /setup failed after 4 attempts ($apiName/$apiModel): $safeHdr | body=$safeBody"
     }
     $realLlmScript = Join-Path $PSScriptRoot "windows_real_llm_e2e.ps1"
     if (-not (Test-Path -LiteralPath $realLlmScript)) { throw "Missing required modular script: $realLlmScript" }
