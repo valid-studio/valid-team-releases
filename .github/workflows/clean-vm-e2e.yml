@@ -2,7 +2,7 @@ name: Clean User VM DMG / Windows / Linux E2E Gate (Free Public Runner)
 
 on:
   release:
-    types: [published, prereleased]
+    types: [prereleased]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -11,8 +11,10 @@ on:
         default: "latest"
         type: string
 
+# RC releases for the same base version share title "Valid Team vX.Y.Z (RC)",
+# so a newer candidate RC automatically cancels any in-flight E2E for the previous RC.
 concurrency:
-  group: clean-vm-e2e-${{ github.workflow }}-${{ github.event.release.tag_name || inputs.release_tag || 'latest' }}
+  group: clean-vm-e2e-${{ github.workflow }}-${{ github.event.release.name || inputs.release_tag || 'latest' }}
   cancel-in-progress: true
 
 permissions:
@@ -21,8 +23,8 @@ permissions:
 jobs:
   clean-user-e2e-test:
     name: "macOS Clean User VM DMG Install & Real-LLM 6-Stage GUI E2E"
-    runs-on: macos-15-intel
-    timeout-minutes: 45
+    runs-on: macos-15
+    timeout-minutes: 35
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
@@ -351,3 +353,44 @@ jobs:
           test -s "${TEST_HOME}/ws/linux-smoke-proj/.statedb_healthy.json"
           kill "${VT_PID}" || true
           echo "✅ Linux ${{ matrix.arch }}: ./vteam canary_ok=true, daemon_health=healthy & SQLite project verified"
+
+  strip-rc-test-binaries:
+    name: "Post-4/4-Green: Strip 5x Temporary *.test.exe from RC Prerelease"
+    needs: [clean-user-e2e-test, windows-native-smoke, linux-native-smoke]
+    if: >-
+      needs.clean-user-e2e-test.result == 'success' &&
+      needs.windows-native-smoke.result == 'success' &&
+      needs.linux-native-smoke.result == 'success' &&
+      github.event_name == 'release' &&
+      github.event.release.prerelease == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      GH_TOKEN: ${{ github.token }}
+      TARGET_TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Strip 5x *.test.exe & Verify 12 Official Assets Ready for 3s --promote
+        run: |
+          set -euo pipefail
+          for tb in \
+            "core-platform.test.exe" \
+            "vteam-statedb.test.exe" \
+            "windows-app.test.exe" \
+            "va-sdk.test.exe" \
+            "va-llm.test.exe"; do
+            gh release delete-asset "${TARGET_TAG}" "${tb}" --repo "${GITHUB_REPOSITORY}" --yes >/dev/null 2>&1 || true
+          done
+          ASSETS_JSON="$(gh release view "${TARGET_TAG}" --repo "${GITHUB_REPOSITORY}" --json assets)"
+          python3 - "${ASSETS_JSON}" <<'PYEOF'
+          import json, sys
+          names = [a["name"] for a in json.loads(sys.argv[1]).get("assets", [])]
+          leftover = [n for n in names if n.endswith(".test.exe")]
+          if leftover:
+              raise SystemExit(f"❌ Leftover .test.exe assets found: {leftover}")
+          if len(names) != 12:
+              raise SystemExit(f"❌ Expected exactly 12 official assets after strip, found {len(names)}: {sorted(names)}")
+          print(f"✅ Clean-VM 4/4 green & stripped .test.exe: 12 official assets verified and ready for 3s --promote.")
+          PYEOF
