@@ -1,8 +1,9 @@
 name: Clean User VM DMG / Windows / Linux E2E Gate (Free Public Runner)
+run-name: "Clean-VM E2E (${{ github.event.release.tag_name || inputs.release_tag || 'latest' }})"
 
 on:
   release:
-    types: [prereleased]
+    types: [published, prereleased]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -23,6 +24,7 @@ permissions:
 jobs:
   clean-user-e2e-test:
     name: "macOS Clean User VM DMG Install & Real-LLM 6-Stage GUI E2E"
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == true
     runs-on: macos-15
     timeout-minutes: 35
     env:
@@ -139,6 +141,7 @@ jobs:
 
   windows-native-smoke:
     name: "Windows x64 Real E2E (Checksum · Silent Install · Real-LLM Tools · Dirty Env · Shell DPI/Icon)"
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == true
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -279,6 +282,7 @@ jobs:
 
   linux-native-smoke:
     name: "Linux ${{ matrix.arch }} Native Smoke (clean tar · Canary Health · Real SQLite Project)"
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == true
     strategy:
       fail-fast: false
       matrix:
@@ -361,8 +365,8 @@ jobs:
       needs.clean-user-e2e-test.result == 'success' &&
       needs.windows-native-smoke.result == 'success' &&
       needs.linux-native-smoke.result == 'success' &&
-      github.event_name == 'release' &&
-      github.event.release.prerelease == true
+      ((github.event_name == 'release' && github.event.release.prerelease == true) ||
+       (github.event_name == 'workflow_dispatch' && contains(inputs.release_tag, '-rc.')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -370,7 +374,7 @@ jobs:
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
       GH_TOKEN: ${{ github.token }}
-      TARGET_TAG: ${{ github.event.release.tag_name }}
+      TARGET_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
     steps:
       - name: Strip 5x *.test.exe & Verify 12 Official Assets Ready for 3s --promote
         run: |
