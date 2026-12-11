@@ -3,6 +3,9 @@ name: Notify valid-team.com Website Auto-Sync (Stable Release Only)
 # Triggered strictly when a stable official release is promoted (release: released).
 # NEVER triggers on --prerelease / draft / RC tags.
 # Scope: strictly valid-team.com only — valid-studio.com is NEVER touched.
+# Note: Primary 0-human website auto-sync executes directly inside release_hybrid_local.sh --promote
+# via scripts/sync_website_release.sh -> Gitea (git.4l.hk) -> Drone CI -> https://valid-team.com (<=60s).
+# This workflow serves as an optional GitHub-mirror fallback when WEBSITE_DISPATCH_TOKEN is configured.
 
 on:
   release:
