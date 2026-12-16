@@ -959,7 +959,11 @@ try {
   }
 
   function Assert-ZeroHorizontalOverflow([string]$PageLabel) {
-    foreach ($vp in @(@{ width = 1440; height = 900; mobile = $false }, @{ width = 375; height = 812; mobile = $true })) {
+    foreach ($vp in @(
+      @{ width = 1440; height = 900; mobile = $false },
+      @{ width = 1280; height = 800; mobile = $false },
+      @{ width = 375; height = 812; mobile = $true }
+    )) {
       Invoke-CdpCommand "Emulation.setDeviceMetricsOverride" @{ width = [int]$vp.width; height = [int]$vp.height; deviceScaleFactor = 1; mobile = [bool]$vp.mobile } | Out-Null
       Start-Sleep -Milliseconds 80
       $dims = Invoke-CdpEval "JSON.stringify({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })" | ConvertFrom-Json
@@ -996,6 +1000,25 @@ try {
     Start-Sleep -Milliseconds 120
   }
   if (-not $drawerLoaded) { throw "Edge UI Check 2: #task-detail-drawer did not render '历史冷迁移任务' within 3s" }
+  # UI Check 2b: Observability X-Ray & Flamegraph overlay from Task Detail Drawer
+  $hasObsBtn = Invoke-CdpEval '!!document.querySelector("#task-detail-drawer [data-obs-open=thread]")'
+  if ($hasObsBtn) {
+    Invoke-CdpEval 'document.querySelector("#task-detail-drawer [data-obs-open=thread]").click(); true' | Out-Null
+    $obsOpened = $false
+    for ($o = 0; $o -lt 30; $o++) {
+      if (Invoke-CdpEval "(function(){ var m = document.getElementById('vteam-obs-overlay'); return !!(m && !m.hidden && m.innerText && m.innerText.trim().length > 0); })()") {
+        $obsOpened = $true; break
+      }
+      Start-Sleep -Milliseconds 120
+    }
+    if (-not $obsOpened) { throw "Edge UI Check 2b: #vteam-obs-overlay did not open from drawer [data-obs-open=thread]" }
+    $fgTabClicked = Invoke-CdpEval '(function(){ var b = document.querySelector("#vteam-obs-overlay [data-xr-view=flamegraph]"); if (b) { b.click(); return true; } return false; })()'
+    Start-Sleep -Milliseconds 250
+    $fgReady = Invoke-CdpEval "(function(){ var m = document.getElementById('vteam-obs-overlay'); return !!(m && !m.hidden && (m.querySelector('.obs-fg-svg') || m.querySelector('.obs-empty') || m.querySelector('.xr-empty') || m.querySelector('.obs-overlay'))); })()"
+    if (-not $fgReady) { throw "Edge UI Check 2b: flamegraph view inside #vteam-obs-overlay did not render" }
+    Invoke-CdpEval "(function(){ var c = document.querySelector('#vteam-obs-overlay [data-obs-close], #vteam-obs-overlay .obs-close'); if (c) c.click(); else { var m = document.getElementById('vteam-obs-overlay'); if (m) m.hidden = true; } return true; })()" | Out-Null
+    Write-Host "   [PASS] Edge UI Check 2b (X-Ray/Flamegraph): #vteam-obs-overlay opened (fgTabClicked=$fgTabClicked) & closed cleanly"
+  }
   Write-Host "   [PASS] Edge UI Check 2 (/projects/$legacyName): #task-row-20261101T100000-leg01 + openTaskDetail drawer verified"
 
   # UI Check 3: Role chat draft persistence, sidebar badge, reload survival & dual-viewport zero overflow
@@ -1034,7 +1057,96 @@ try {
 '@
   if (-not $clearedNull) { throw "Edge UI Check 3 draft clear failed: localStorage key was not removed" }
   Assert-ZeroHorizontalOverflow "role-chat(win-team-中文)"
-  Write-Host "   [PASS] Edge UI Check 3 (role chat): draft save/badge/reload/clear + 1440x900 & 375x812 zero overflow verified"
+  Write-Host "   [PASS] Edge UI Check 3 (role chat): draft save/badge/reload/clear + 3-viewport (1440/1280/375) zero overflow verified"
+
+  # UI Check 3c: Unified Role Right Panel (status/tasks tabs) + <=380px Non-Scrollable work/board.html + board_kit.css + Expand/Collapse + Path-Traversal Rejection
+  $boardHtmlPath = Join-Path $projDir "roles\system\work\board.html"
+  $boardTallRows = (1..14 | ForEach-Object { "<div class='vt-row'><div class='vt-row-main'><div class='vt-row-head'><span class='vt-row-label'>Win指标 #$_</span><span class='vt-row-val vt-num'>OK</span></div></div></div>" }) -join "`n"
+  $boardHtml = @"
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Windows 展板实测</title>
+<link rel="stylesheet" href="/static/board_kit.css">
+</head>
+<body>
+<main class="vt-stack">
+  <div class="vt-meta"><span class="vt-pill is-ok"><span class="vt-dot"></span>Windows 真机</span><span class="vt-num">E2E</span></div>
+  <div class="vt-kpi-grid">
+    <div class="vt-kpi"><div class="vt-kpi-label">状态</div><div class="vt-kpi-val is-ok">绿灯</div></div>
+    <div class="vt-kpi"><div class="vt-kpi-label">视口</div><div class="vt-kpi-val">3 端</div></div>
+  </div>
+  <div class="vt-list">
+$boardTallRows
+  </div>
+  <section class="vt-wide-only"><p>宽屏详情区仅在展开态可见</p></section>
+</main>
+</body>
+</html>
+"@
+  Write-Utf8NoBom $boardHtmlPath $boardHtml
+  $bkStatus = (& curl.exe -sS -o NUL -w "%{http_code}" "${baseURL}/static/board_kit.css").Trim()
+  if ($bkStatus -ne "200") { throw "Edge UI Check 3c: GET /static/board_kit.css returned HTTP $bkStatus" }
+  $boardPreviewResp = (& curl.exe -fsS "${baseURL}/projects/${encProj}/preview/work/system/board.html") -join "`n"
+  if ($LASTEXITCODE -ne 0 -or $boardPreviewResp -notmatch "Windows 展板实测") {
+    throw "Edge UI Check 3c: GET /preview/work/system/board.html failed or missing title"
+  }
+  $trav1 = (& curl.exe -sS -o NUL -w "%{http_code}" "${baseURL}/projects/${encProj}/preview/work/system/..%2F..%2Fproject.toml").Trim()
+  $trav2 = (& curl.exe -sS -o NUL -w "%{http_code}" "${baseURL}/projects/${encProj}/preview/work/..%2Fsystem/board.html").Trim()
+  if ($trav1 -eq "200" -or $trav2 -eq "200") {
+    throw "Edge UI Check 3c: path traversal was NOT blocked (trav1=$trav1 trav2=$trav2)"
+  }
+  Invoke-CdpCommand "Emulation.setDeviceMetricsOverride" @{ width = 1440; height = 900; deviceScaleFactor = 1; mobile = $false } | Out-Null
+  Navigate-CdpAndWait "${baseURL}/projects/${encProj}?view=role&to=system"
+  Start-Sleep -Milliseconds 400
+  $boardCheckJson = Invoke-CdpEval @'
+(function(){
+  var aside = document.getElementById('role-workflow-col');
+  var card = document.getElementById('role-board-card');
+  var wrap = document.getElementById('role-board-frame-wrap');
+  var frame = document.getElementById('role-board-iframe');
+  var tabTasks = document.getElementById('rp-tab-tasks');
+  var tabStatus = document.getElementById('rp-tab-status');
+  var paneTasks = document.getElementById('role-pane-tasks');
+  var paneStatus = document.getElementById('role-panel-pane-status');
+  var wrapH = wrap ? Math.round(wrap.getBoundingClientRect().height) : 0;
+  var scrollingAttr = frame ? String(frame.getAttribute('scrolling') || '') : '';
+  var tabSwitchedOk = false;
+  if (tabTasks && tabStatus && paneTasks && paneStatus) {
+    tabTasks.click();
+    var tOn = !paneTasks.hidden && paneTasks.classList.contains('is-active');
+    tabStatus.click();
+    var sOn = !paneStatus.hidden && paneStatus.classList.contains('is-active');
+    tabSwitchedOk = tOn && sOn;
+  }
+  var expandBtn = document.getElementById('role-board-expand-btn');
+  var backdrop = document.getElementById('role-board-backdrop');
+  var expandOk = false;
+  if (expandBtn && card && backdrop) {
+    expandBtn.click();
+    var expOn = card.classList.contains('is-expanded') && !backdrop.hidden;
+    backdrop.click();
+    var expOff = !card.classList.contains('is-expanded') && backdrop.hidden;
+    expandOk = expOn && expOff;
+  }
+  return JSON.stringify({
+    hasBoardAttr: aside ? aside.getAttribute('data-has-board') : '',
+    hasCard: !!card,
+    hasFrame: !!frame,
+    wrapH: wrapH,
+    scrollingAttr: scrollingAttr,
+    tabSwitchedOk: tabSwitchedOk,
+    expandOk: expandOk
+  });
+})()
+'@
+  $boardCheck = $boardCheckJson | ConvertFrom-Json
+  if ($boardCheck.hasBoardAttr -ne "1" -or -not $boardCheck.hasCard -or -not $boardCheck.hasFrame -or $boardCheck.wrapH -le 0 -or $boardCheck.wrapH -gt 382 -or $boardCheck.scrollingAttr -ne "no" -or -not $boardCheck.tabSwitchedOk -or -not $boardCheck.expandOk) {
+    throw "Edge UI Check 3c (role board & right panel) failed: $($boardCheckJson)"
+  }
+  Assert-ZeroHorizontalOverflow "role-board-panel(win-team-中文)"
+  Write-Host "   [PASS] Edge UI Check 3c (role board & panel): <=380px clipped (h=$($boardCheck.wrapH)px, scrolling=no), board_kit.css, traversal blocked ($trav1/$trav2), tabs & expand/collapse + 3-viewport zero overflow verified"
 
   # UI Check 3b: Global network proxy save, credential redaction (zero plaintext leak) & restore to default
   $proxySaveRaw = & curl.exe -fsS -X POST `
