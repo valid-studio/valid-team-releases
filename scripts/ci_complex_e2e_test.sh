@@ -83,25 +83,30 @@ if [ -z "${API_KEY}" ]; then
 fi
 
 SETUP_OK=0
+SETUP_HTTP="000"
 for setup_try in 1 2 3 4; do
-  curl -fsS -X POST "${BASE_URL}/setup" \
+  SETUP_HTTP="$(curl -sS -o "${ARTIFACTS_DIR}/02-setup-post-resp.html" -w '%{http_code}' -X POST "${BASE_URL}/setup" \
     --data-urlencode "name=${API_NAME}" \
     --data-urlencode "format=${API_FORMAT}" \
     --data-urlencode "base_url=${API_BASE_URL}" \
     --data-urlencode "key=${API_KEY}" \
-    --data-urlencode "model=${API_MODEL}" \
-    -o "${ARTIFACTS_DIR}/02-setup-post-resp.html"
-  if "${VA_BIN}" config check >/dev/null 2>&1; then
-    SETUP_OK=1
-    echo "✅ POST /setup live 1-token endpoint verification & config save succeeded (attempt ${setup_try})!"
-    break
-  fi
-  echo "⚠️ POST /setup live endpoint verification encountered transient gateway busy (attempt ${setup_try}); retrying in $((setup_try * 3))s..."
+    --data-urlencode "model=${API_MODEL}" || echo "000")"
+  case "${SETUP_HTTP}" in
+    2*|3*)
+      if "${VA_BIN}" config check >/dev/null 2>&1; then
+        SETUP_OK=1
+        echo "✅ POST /setup live 1-token endpoint verification & config save succeeded (attempt ${setup_try}, HTTP ${SETUP_HTTP})!"
+        break
+      fi
+      ;;
+  esac
+  SETUP_ERR_HINT="$(grep -oE '<div class="alert-bar"[^>]*>[^<]+' "${ARTIFACTS_DIR}/02-setup-post-resp.html" 2>/dev/null | sed 's/<[^>]*>//g' | head -n 1 | tr '\r\n' ' ' || true)"
+  echo "⚠️ POST /setup failed (attempt ${setup_try}, HTTP ${SETUP_HTTP}, model=${API_NAME}/${API_MODEL}, hint=${SETUP_ERR_HINT:-<none>}); retrying in $((setup_try * 3))s..."
   sleep $((setup_try * 3))
 done
 if [ "${SETUP_OK}" -ne 1 ]; then
-  echo "❌ POST /setup failed to verify & save config after 4 attempts!"
-  cat "${ARTIFACTS_DIR}/02-setup-post-resp.html" || true
+  echo "❌ POST /setup failed to verify & save config after 4 attempts (last HTTP=${SETUP_HTTP}, model=${API_NAME}/${API_MODEL})!"
+  grep -oE '<div class="alert-bar"[^>]*>[^<]+' "${ARTIFACTS_DIR}/02-setup-post-resp.html" 2>/dev/null | sed 's/<[^>]*>//g' || true
   exit 1
 fi
 
