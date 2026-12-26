@@ -11,16 +11,6 @@ on:
         required: false
         default: "latest"
         type: string
-      macos_runner:
-        description: "macOS hosted runner label fallback (default: macos-15)"
-        required: false
-        default: "macos-15"
-        type: choice
-        options:
-          - macos-15
-          - macos-15-intel
-          - macos-14
-          - macos-latest
 
 # RC releases for the same base version share title "Valid Team vX.Y.Z (RC)",
 # so a newer candidate RC automatically cancels any in-flight E2E for the previous RC.
@@ -35,7 +25,7 @@ jobs:
   clean-user-e2e-test:
     name: "macOS Clean User VM DMG Install & Real-LLM 6-Stage GUI E2E"
     if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == true
-    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    runs-on: macos-15
     timeout-minutes: 35
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
